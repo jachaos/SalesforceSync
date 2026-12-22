@@ -1,0 +1,65 @@
+name: Test and release
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          # Only for this throwaway server, which nothing outside the job can reach.
+          MSSQL_SA_PASSWORD: Throwaway-${{ github.run_id }}
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Throwaway-${{ github.run_id }} -Q 'select 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test -c Release
+        env:
+          SFSYNC_TEST_CONNECTION: Server=localhost;User Id=sa;Password=Throwaway-${{ github.run_id }};TrustServerCertificate=true
+
+  # Every change that reaches master becomes a release with programs ready to run.
+  release:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish
+        run: |
+          for rid in win-x64 linux-x64; do
+            dotnet publish src/SalesforceSync -c Release -r "$rid" --self-contained \
+              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none \
+              -p:Version="$VERSION" -o "publish/$rid"
+            cp README.md LICENSE "publish/$rid"
+          done
+          (cd publish/win-x64 && zip -r "../salesforcesync-$VERSION-win-x64.zip" .)
+          tar -C publish/linux-x64 -czf "publish/salesforcesync-$VERSION-linux-x64.tar.gz" .
+          (cd publish && sha256sum *.zip *.tar.gz > SHA256SUMS)
+      - name: Release
+        run: gh release create "v$VERSION" publish/*.zip publish/*.tar.gz publish/SHA256SUMS --target "$GITHUB_SHA" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
