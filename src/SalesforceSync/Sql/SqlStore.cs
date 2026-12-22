@@ -289,11 +289,16 @@ public sealed class SqlStore : IAsyncDisposable
             insert into {table} ({string.Join(", ", columns)})
             select {string.Join(", ", columns.Select(c => "s." + c))} from #page s where not exists (select 1 from {table} t where t.Id = s.Id)
             """, transaction, cancel);
-        if (loadedUntil != null)
-            await ExecuteAsync($"update {StateTable} set LoadedUntil = @until where ObjectName = @name", transaction, cancel,
-                ("@until", loadedUntil), ("@name", name));
+        if (loadedUntil != null) await SaveProgressAsync(name, loadedUntil.Value, transaction, cancel);
         await transaction.CommitAsync(cancel);
     }
+
+    public Task SaveProgressAsync(string name, DateTime loadedUntil, CancellationToken cancel) =>
+        SaveProgressAsync(name, loadedUntil, null, cancel);
+
+    private Task SaveProgressAsync(string name, DateTime loadedUntil, SqlTransaction? transaction, CancellationToken cancel) =>
+        ExecuteAsync($"update {StateTable} set LoadedUntil = @until where ObjectName = @name", transaction, cancel,
+            ("@until", loadedUntil), ("@name", name));
 
     public Task SaveStateAsync(string name, SyncState state, CancellationToken cancel) =>
         ExecuteAsync($"""

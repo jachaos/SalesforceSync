@@ -88,18 +88,52 @@ public class TableTests : SyncFixture
     public async Task Reads_objects_too_wide_for_one_query()
     {
         Org.PageSize = 2;
-        var wide = Org.Add("Wide", Enumerable.Range(0, 800).Select(i => new Field($"A_Long_Custom_Field_Name_{i:D4}__c", "int")).ToArray());
-        for (var id = 1; id <= 5; id++)
-        {
-            var row = Row(id, T.AddDays(id));
-            for (var i = 0; i < 800; i++) row[$"A_Long_Custom_Field_Name_{i:D4}__c"] = id * 1000 + i;
-            wide.Rows.Add(row);
-        }
+        AddWideObject(i => T.AddDays(i));
 
         await SyncCleanlyAsync();
 
-        Assert.Equal(5, await CountAsync("Wide where A_Long_Custom_Field_Name_0000__c % 1000 = 0 and A_Long_Custom_Field_Name_0799__c % 1000 = 799"));
-        Assert.Contains(Log, l => l == "Wide: 5 read, 0 deleted");
+        Assert.Equal(7, await CountAsync(CompleteWideRows));
+        Assert.Contains(Log, l => l == "Wide: 7 read, 0 deleted");
+    }
+
+    [Fact]
+    public async Task Wide_objects_with_many_records_of_the_same_instant()
+    {
+        Org.PageSize = 2;
+        AddWideObject(_ => T);
+        await SyncCleanlyAsync();
+        Assert.Equal(7, await CountAsync(CompleteWideRows));
+        Assert.True(Org.Queries.Count(q => q.Contains("_0799__c")) == 1); // read once, not once per page
+    }
+
+    [Fact]
+    public async Task Wide_objects_also_continue_an_interrupted_load()
+    {
+        Org.PageSize = 2;
+        AddWideObject(i => T.AddDays(i));
+        var pages = 0;
+        Org.Intercept = url => url.Contains("_0799__c") && ++pages == 3 ? (400, """[{"errorCode":"BAD","message":"no"}]""") : null;
+        Assert.Equal(1, (await SyncAsync()).Failed);
+        Org.Intercept = null;
+        Log.Clear();
+
+        await SyncCleanlyAsync();
+
+        Assert.Equal(7, await CountAsync(CompleteWideRows));
+        Assert.Contains(Log, l => l == "Wide: 4 read, 0 deleted");
+    }
+
+    private const string CompleteWideRows = "Wide where A_Long_Custom_Field_Name_0000__c % 1000 = 0 and A_Long_Custom_Field_Name_0799__c % 1000 = 799";
+
+    private void AddWideObject(Func<int, DateTime> modified)
+    {
+        var wide = Org.Add("Wide", Enumerable.Range(0, 800).Select(i => new Field($"A_Long_Custom_Field_Name_{i:D4}__c", "int")).ToArray());
+        for (var id = 1; id <= 7; id++)
+        {
+            var row = Row(id, modified(id));
+            for (var i = 0; i < 800; i++) row[$"A_Long_Custom_Field_Name_{i:D4}__c"] = id * 1000 + i;
+            wide.Rows.Add(row);
+        }
     }
 
     [Fact]

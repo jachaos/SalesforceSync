@@ -157,33 +157,48 @@ public sealed class SyncEngine(SalesforceClient salesforce, SqlStore store, Sync
         string name, List<SqlColumn> columns, string dateField, bool hasDeleted, DateTime? since, CancellationToken cancel)
     {
         var groups = SplitColumns(columns, dateField);
+        var from = since == null ? null : $"{dateField} >= {SoqlDate(since.Value - Overlap)}";
         long read = 0;
         var loadedUntil = since;
+        DateTime? complete = null;
 
-        for (var i = 0; i < groups.Count; i++)
+        // The records come in order of date, so an interrupted load can go on from the last page saved.
+        await foreach (var records in ReadAsync(groups[0], from))
         {
-            var conditions = new List<string>();
-            if (hasDeleted) conditions.Add("IsDeleted = FALSE");
-            if (since != null) conditions.Add($"{dateField} >= {SoqlDate(since.Value - Overlap)}");
-            var soql = $"SELECT {string.Join(",", groups[i].Select(c => c.Name))} FROM {name}"
-                + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "")
-                + $" ORDER BY {dateField}";
-
-            // queryAll also returns the activities that Salesforce archives after a year.
-            await foreach (var records in salesforce.QueryAsync(soql, hasDeleted, cancel))
+            var page = ToTable(records, groups[0]);
+            if (page.Rows.Count == 0) continue;
+            read += page.Rows.Count;
+            loadedUntil = Latest(page, dateField, loadedUntil);
+            if (groups.Count == 1)
             {
-                var page = ToTable(records, groups[i]);
-                if (i == 0)
-                {
-                    read += page.Rows.Count;
-                    loadedUntil = Latest(page, dateField, loadedUntil);
-                }
-                // The records come in order of date, so an interrupted load can go on from its last page. With several
-                // groups of columns a row is not complete until the last one, and the progress is saved at the end.
-                await store.UpsertAsync(name, page, groups.Count == 1 ? loadedUntil : null, cancel);
+                await store.UpsertAsync(name, page, loadedUntil, cancel);
+                continue;
             }
+
+            // The rows are missing their other columns, so the progress waits until those are there. Reading them by
+            // date brings every record up to the last one of this page, including those of the same instant.
+            await store.UpsertAsync(name, page, null, cancel);
+            var last = Latest(page, dateField, null);
+            if (last <= complete) continue;
+            var start = complete == null ? from : $"{dateField} > {SoqlDate(complete.Value)}";
+            var range = (start == null ? "" : start + " AND ") + $"{dateField} <= {SoqlDate(last!.Value)}";
+            foreach (var group in groups.Skip(1))
+                await foreach (var rest in ReadAsync(group, range))
+                    await store.UpsertAsync(name, ToTable(rest, group), null, cancel);
+            await store.SaveProgressAsync(name, loadedUntil!.Value, cancel);
+            complete = last;
         }
         return (read, loadedUntil);
+
+        // queryAll also returns the activities that Salesforce archives after a year.
+        IAsyncEnumerable<JsonElement> ReadAsync(List<SqlColumn> group, string? condition)
+        {
+            var conditions = new[] { hasDeleted ? "IsDeleted = FALSE" : null, condition }.Where(c => !string.IsNullOrEmpty(c));
+            var where = string.Join(" AND ", conditions);
+            return salesforce.QueryAsync(
+                $"SELECT {string.Join(",", group.Select(c => c.Name))} FROM {name}{(where == "" ? "" : " WHERE " + where)} ORDER BY {dateField}",
+                hasDeleted, cancel);
+        }
     }
 
     /// <summary>Splits the columns of very wide objects over several queries. All of them carry the id and the date.</summary>
