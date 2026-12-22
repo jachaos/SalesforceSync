@@ -61,7 +61,7 @@ public sealed class SyncEngine(SalesforceClient salesforce, SqlStore store, Sync
             }
             catch (SalesforceException ex) when (ex.IsLimitExceeded)
             {
-                throw new SalesforceException("The org has no API calls left. The next run continues from here. " + ex.Message, ex.Code, ex.Status, ex);
+                throw new SalesforceException("The org has no API calls left. What has been copied is saved. " + ex.Message, ex.Code, ex.Status, ex);
             }
             catch (Exception ex) when (ex is SalesforceException or SqlException or InvalidOperationException && store.IsOpen)
             {
