@@ -167,6 +167,24 @@ public class RecordTests : SyncFixture
     }
 
     [Fact]
+    public async Task Emojis_fit_in_a_full_field()
+    {
+        var text = string.Concat(Enumerable.Repeat("😀", 255));
+        Org.Add("Account", Name).Rows.Add(Row(1, T, ("Name", text)));
+        await SyncCleanlyAsync();
+        Assert.Equal(text, await ScalarAsync("select Name from Account"));
+    }
+
+    [Theory]
+    [InlineData("abcdef", "abcd")]
+    [InlineData("abc😀", "abc")]
+    public void A_text_that_does_not_fit_is_cut_between_characters(string value, string expected)
+    {
+        using var json = System.Text.Json.JsonDocument.Parse($"\"{value}\"");
+        Assert.Equal(expected, new SalesforceSync.Sql.SqlColumn("X", SalesforceSync.Sql.ColumnKind.Text, 4).Convert(json.RootElement));
+    }
+
+    [Fact]
     public async Task Works_under_any_culture()
     {
         var previous = Thread.CurrentThread.CurrentCulture;

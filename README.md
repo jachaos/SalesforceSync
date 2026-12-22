@@ -74,7 +74,7 @@ Not copied:
 | Salesforce | SQL Server |
 |---|---|
 | `id`, `reference` | `varchar(18)`; `Id` is the primary key |
-| Texts, picklists, email, phone, url | `nvarchar(n)`, or `nvarchar(max)` over 4,000 characters |
+| Texts, picklists, email, phone, url | `nvarchar(2n)`, because an emoji takes two places, or `nvarchar(max)` over 2,000 characters. A value that still does not fit is cut |
 | `boolean` | `bit` |
 | `int`, `long` | `int`, `bigint` |
 | `double`, `currency`, `percent` | `decimal(28,s)`, with the decimals of the field and at least 4 |

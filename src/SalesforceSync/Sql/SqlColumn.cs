@@ -50,7 +50,9 @@ public sealed record SqlColumn(string Name, ColumnKind Kind, int Size = 0)
             case "base64" or "address" or "location":
             case "textarea" when field.Length > maxTextLength:
                 return null;
-            case "id" or "reference":
+            case "id":
+                return new(field.Name, ColumnKind.Id, 18);
+            case "reference":
                 return new(field.Name, ColumnKind.Id, Math.Max(field.Length, 18));
             case "boolean":
                 return new(field.Name, ColumnKind.Boolean);
@@ -67,7 +69,8 @@ public sealed record SqlColumn(string Name, ColumnKind Kind, int Size = 0)
             case "time":
                 return new(field.Name, ColumnKind.Time);
             default:
-                return new(field.Name, ColumnKind.Text, field.Length is > 0 and <= MaxSizedText ? field.Length : 0);
+                // Salesforce counts characters, but an emoji takes two places in nvarchar(n).
+                return new(field.Name, ColumnKind.Text, field.Length is > 0 and <= MaxSizedText / 2 ? field.Length * 2 : 0);
         }
     }
 
@@ -101,6 +104,7 @@ public sealed record SqlColumn(string Name, ColumnKind Kind, int Size = 0)
     private string Text(JsonElement value)
     {
         var text = value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
-        return Size > 0 && text.Length > Size ? text[..Size] : text;
+        if (Size == 0 || text.Length <= Size) return text;
+        return text[..(char.IsHighSurrogate(text[Size - 1]) ? Size - 1 : Size)];
     }
 }
